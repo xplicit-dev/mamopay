@@ -22,23 +22,29 @@ class Recipient
      * Fetching Recipients
      * Fetches all recipients for a given business.
      *
+     * @param array $params Optional query filters: page (1-indexed), per_page (maximum 1000)
      * @return RecipientInfo
      */
     public function all(array $params = [])
     {
-        return $this->httpClient->sendRequest($this->endpoint, $params);
+        return $this->httpClient->sendRequest($this->endpoint, [], HttpClient::METHOD_GET, $params);
     }
 
     /**
      * Create a new recipient
      *
+     * recipient_type, relationship and bank are required. Optional fields include nationality (ISO 3166-1
+     * alpha-3, e.g. ARE), date_of_birth (YYYY-MM-DD), phone_number, identity_document_type and
+     * business_registration_number (required for some international corridors). The response includes
+     * `id`; `identifier` is the same value, kept for backward compatibility.
+     *
      * @param RecipientInfo $recipientInfo
-     * @param array $params Additional parameters like email, name, eid_number, bank, etc.
+     * @param array $params Additional or overriding fields, merged over $recipientInfo
      * @return RecipientInfo
      */
     public function create(RecipientInfo $recipientInfo, array $params = [])
     {
-        return $this->httpClient->sendRequest($this->endpoint, $recipientInfo, $this->httpClient::METHOD_POST);
+        return $this->httpClient->sendRequest($this->endpoint, $this->buildPayload($recipientInfo, $params), $this->httpClient::METHOD_POST);
     }
 
     /**
@@ -58,12 +64,29 @@ class Recipient
      *
      * @param string $recipientIdentifier Recipient Identifier
      * @param RecipientInfo|array $recipientInfo Recipient info object or a raw params array of the fields to update
-     * @param array $params Additional parameters like email, name, eid_number, bank, etc.
+     * @param array $params Additional or overriding fields, merged over $recipientInfo
      * @return RecipientInfo
      */
     public function update(string $recipientIdentifier, $recipientInfo, array $params = [])
     {
-        return $this->httpClient->sendRequest($this->endpoint . "/$recipientIdentifier", $recipientInfo, $this->httpClient::METHOD_PATCH);
+        return $this->httpClient->sendRequest($this->endpoint . "/$recipientIdentifier", $this->buildPayload($recipientInfo, $params), $this->httpClient::METHOD_PATCH);
+    }
+
+    /**
+     * Merge extra params over the recipient fields. Unset typed properties of a RecipientInfo are not sent.
+     *
+     * @param RecipientInfo|array $recipientInfo
+     * @param array $params
+     * @return RecipientInfo|array
+     */
+    private function buildPayload($recipientInfo, array $params)
+    {
+        if (empty($params)) {
+            return $recipientInfo;
+        }
+        $fields = is_object($recipientInfo) ? get_object_vars($recipientInfo) : (array) $recipientInfo;
+
+        return array_merge($fields, $params);
     }
 
 

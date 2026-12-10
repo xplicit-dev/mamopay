@@ -44,6 +44,21 @@ class Expense
     /** @var string Vendor */
     public string $vendor;
 
+    /** @var string|null Expense category identifier */
+    public ?string $categoryId;
+
+    /** @var string|null Tax rate identifier */
+    public ?string $taxCodeId;
+
+    /** @var string|null Payment account identifier */
+    public ?string $paymentAccountId;
+
+    /** @var string|null Expense account identifier */
+    public ?string $expenseAccountId;
+
+    /** @var string|null Vendor identifier */
+    public ?string $vendorId;
+
     /** @var bool Whether a receipt has been uploaded */
     public bool $receiptUploaded;
 

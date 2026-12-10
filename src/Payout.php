@@ -7,6 +7,22 @@ use MamoPay\Api\Objects\DisbursementInfo;
 
 class Payout
 {
+    // Allowed `reason` values for international payouts
+    public const REASON_BUSINESS_EXPENSE_PAYMENT = 'business_expense_payment';
+    public const REASON_COMMERCIAL_PAYMENT = 'commercial_payment';
+    public const REASON_DEBIT_TRANSFER = 'debit_transfer';
+    public const REASON_EDUCATION = 'education';
+    public const REASON_FEE_PAYMENT = 'fee_payment';
+    public const REASON_GIFT_PAYMENT = 'gift_payment';
+    public const REASON_GOODS_AND_SERVICES_PAYMENT = 'goods_and_services_payment';
+    public const REASON_INSURANCE_PAYMENT = 'insurance_payment';
+    public const REASON_INVESTMENT_SETTLEMENT = 'investment_settlement';
+    public const REASON_LOAN_REPAYMENT = 'loan_repayment';
+    public const REASON_MEDICAL_SERVICE_PAYMENT = 'medical_service_payment';
+    public const REASON_PAYMENT_OF_SALARY = 'payment_of_salary';
+    public const REASON_PROPERTY_RENTAL_PAYMENT = 'property_rental_payment';
+    public const REASON_SUPPLIER_PAYMENT = 'supplier_payment';
+
     private HttpClient $httpClient;
 
     private $endpoint = '/payouts/';
@@ -18,12 +34,13 @@ class Payout
 
     /**
      * Fetch all Disbursement Info
+     * Note: the API currently returns all payouts in one response; page / per_page are sent but may be ignored.
      *
      * @param int|null $page
      * @param int|null $per_page
      * @return array<DisbursementInfo>
      */
-    public function all(int $page = null, int $per_page = null)
+    public function all(?int $page = null, ?int $per_page = null)
     {
         return $this->httpClient->sendRequest($this->endpoint, [], HttpClient::METHOD_GET, ['page' => $page, 'per_page' => $per_page]);
     }
@@ -79,18 +96,23 @@ class Payout
      * Exactly one of $source_amount or $destination_amount must be provided - not both.
      *
      * @param string $recipient_id The identifier of an existing recipient
-     * @param string $reason The reason / category for this payout
-     * @param string|null $source_amount The amount to deduct from the merchant's balance as a string, always in AED. Minimum 100 AED.
+     * @param string $reason The reason / category for this payout, one of the REASON_* constants
+     * @param string|null $source_amount The amount to deduct from the merchant's balance as a string, always in AED. The minimum is dynamic.
      * @param string|null $destination_amount The amount the recipient should receive as a string, in the recipient's destination currency.
      * @param string $description Optional free-text description of what the payout is for
-     * @param string|null $idempotency_key Optional Idempotency-Key header value; when null one is generated automatically so retries are safe
+     * @param string|null $idempotency_key Optional Idempotency-Key header value. When null, the client's key
+     *                                     (MamoClient::withIdempotencyKey()) is used, or else one is generated.
+     *                                     Reusing a key within ~7 days returns 409 IDEMPOTENCY_KEY_NOT_UNIQUE.
+     * @param string|null $relationship Relationship between you and the recipient (RecipientInfo::RELATIONSHIP_*).
+     *                                  Required for the India (IN) corridor.
      * @return object
      */
-    public function createInternational(string $recipient_id, string $reason, string $source_amount = null, string $destination_amount = null, string $description = '', string $idempotency_key = null)
+    public function createInternational(string $recipient_id, string $reason, ?string $source_amount = null, ?string $destination_amount = null, string $description = '', ?string $idempotency_key = null, ?string $relationship = null)
     {
         $params = array_filter([
             'recipient_id' => $recipient_id,
             'reason' => $reason,
+            'relationship' => $relationship,
             'source_amount' => $source_amount,
             'destination_amount' => $destination_amount,
             'description' => $description,
@@ -98,6 +120,9 @@ class Payout
             return $value !== null && $value !== '';
         });
 
+        if ($idempotency_key === null) {
+            $idempotency_key = $this->httpClient->getIdempotencyKey();
+        }
         if ($idempotency_key === null) {
             $idempotency_key = 'mamo-php-' . bin2hex(random_bytes(16));
         }
@@ -114,11 +139,11 @@ class Payout
     /**
      * Fetch Disbursement Info
      *
-     * @param string $subscriptionId
+     * @param string $disbursementId Payout ID (PYT-...)
      * @return DisbursementInfo
      */
     public function get(string $disbursementId)
     {
-        return $this->httpClient->sendRequest($this->endpoint . '/' . $disbursementId);
+        return $this->httpClient->sendRequest($this->endpoint . $disbursementId);
     }
 }

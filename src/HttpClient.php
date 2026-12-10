@@ -38,6 +38,9 @@ class HttpClient
 
     protected array $rawResponseHeaders = [];
 
+    /** @var string|null Idempotency-Key sent on write requests made through this client instance */
+    protected ?string $idempotencyKey = null;
+
     /**
      * MamoPay HttpClient
      * @param string $apikey
@@ -56,70 +59,229 @@ class HttpClient
      */
     public function sendRequest($endpoint, $params = [], $method = self::METHOD_GET, $filters = [], $headers = [])
     {
-        $endpoint = $this->getEndpoint($endpoint, $filters);
+        $url = $this->getUrl($this->getEndpoint($endpoint, $filters));
 
-        $this->debug('URL: ' . $this->getUrl($endpoint));
+        $requestHeaders = array_merge(['Content-Type: application/json'], $this->withIdempotencyHeader($method, $headers));
+
+        $body = null;
+        if ($this->methodHasBody($method)) {
+            $body = $this->prepareData($params);
+            $this->debug('Data: ' . $body);
+        }
+
+        $response = $this->performRequest($method, $url, $requestHeaders, $body);
+
+        if ($response['http_code'] == 429) {
+            return $this->handleRateLimitReached($endpoint, $params, $method, $filters, $headers);
+        }
+
+        return $this->buildResult($response);
+    }
+
+    /**
+     * Send a multipart/form-data request, used for file uploads.
+     *
+     * Each entry in $fields is a scalar, a \CURLFile, or a list of those. A list is sent as repeated
+     * `name[]` parts, e.g. ['files' => [$fileA, $fileB]] is sent as two `files[]` parts.
+     *
+     * @param string $endpoint
+     * @param array $fields
+     * @param string $method
+     * @param array $headers Extra raw header lines
+     * @return mixed
+     */
+    public function sendMultipartRequest($endpoint, array $fields, $method = self::METHOD_POST, $headers = [])
+    {
+        $url = $this->getUrl($this->getEndpoint($endpoint, []));
+
+        $boundary = '----MamoPayPhp' . bin2hex(random_bytes(12));
+        $body = $this->buildMultipartBody($fields, $boundary);
+        $this->debug('Multipart fields: ' . implode(', ', array_keys($fields)));
+
+        $requestHeaders = array_merge(
+            ['Content-Type: multipart/form-data; boundary=' . $boundary],
+            $this->withIdempotencyHeader($method, $headers)
+        );
+
+        $response = $this->performRequest($method, $url, $requestHeaders, $body);
+
+        if ($response['http_code'] == 429) {
+            $this->debug('Rate limit hit, sleeping and trying again');
+            sleep($this->sleepTimeOnRateLimitHitInSeconds);
+
+            return $this->sendMultipartRequest($endpoint, $fields, $method, $headers);
+        }
+
+        return $this->buildResult($response);
+    }
+
+    /**
+     * Build a multipart/form-data body. Built by hand (rather than passing an array to cURL) so that
+     * a list can be sent as repeated `name[]` parts, which a PHP array key cannot express.
+     */
+    protected function buildMultipartBody(array $fields, string $boundary): string
+    {
+        $parts = [];
+        foreach ($fields as $name => $value) {
+            if (is_array($value)) {
+                foreach ($value as $item) {
+                    $parts[] = [$name . '[]', $item];
+                }
+            } else {
+                $parts[] = [$name, $value];
+            }
+        }
+
+        $body = '';
+        foreach ($parts as [$name, $value]) {
+            $body .= '--' . $boundary . "\r\n";
+            if ($value instanceof \CURLFile) {
+                $path = $value->getFilename();
+                $contents = @file_get_contents($path);
+                if ($contents === false) {
+                    throw new \InvalidArgumentException('Unable to read file: ' . $path);
+                }
+                $fileName = $value->getPostFilename() !== '' ? $value->getPostFilename() : basename($path);
+                $mimeType = $value->getMimeType() !== '' ? $value->getMimeType() : 'application/octet-stream';
+                $body .= 'Content-Disposition: form-data; name="' . $name . '"; filename="' . str_replace('"', '', $fileName) . "\"\r\n";
+                $body .= 'Content-Type: ' . $mimeType . "\r\n\r\n";
+                $body .= $contents . "\r\n";
+            } else {
+                $body .= 'Content-Disposition: form-data; name="' . $name . "\"\r\n\r\n";
+                $body .= (is_bool($value) ? ($value ? 'true' : 'false') : (string) $value) . "\r\n";
+            }
+        }
+        $body .= '--' . $boundary . "--\r\n";
+
+        return $body;
+    }
+
+    /**
+     * Return a copy of this client that sends the given Idempotency-Key header on write requests
+     * (POST, PUT, PATCH, DELETE). GET requests never carry it. The original client is unchanged.
+     *
+     * A key can be used once per endpoint, so use the returned client for a single write request
+     * (or retries of that same request).
+     *
+     * @param string $idempotencyKey
+     * @return static
+     */
+    public function withIdempotencyKey(string $idempotencyKey)
+    {
+        $client = clone $this;
+        $client->idempotencyKey = $idempotencyKey;
+
+        return $client;
+    }
+
+    /**
+     * The Idempotency-Key this client sends on write requests, if any.
+     */
+    public function getIdempotencyKey(): ?string
+    {
+        return $this->idempotencyKey;
+    }
+
+    /**
+     * Execute the HTTP call. Returns the HTTP status code, the raw body (false when cURL failed)
+     * and the cURL error message.
+     *
+     * @param string $method
+     * @param string $url
+     * @param array $headers Raw header lines; Authorization and Accept are added here
+     * @param string|null $body Encoded request body (JSON or multipart), or null for no body
+     * @return array{http_code: int, body: string|false, error: string}
+     */
+    protected function performRequest(string $method, string $url, array $headers, ?string $body): array
+    {
+        $this->debug('URL: ' . $url);
 
         $curlSession = curl_init();
 
         curl_setopt($curlSession, CURLOPT_HEADER, false);
         curl_setopt($curlSession, CURLOPT_RETURNTRANSFER, true);
 
-        curl_setopt($curlSession, CURLOPT_URL, $this->getUrl($endpoint));
+        curl_setopt($curlSession, CURLOPT_URL, $url);
         curl_setopt($curlSession, CURLOPT_TIMEOUT, $this->timeoutInSeconds);
 
-        curl_setopt($curlSession, CURLOPT_HTTPHEADER, array_merge(['Authorization: Bearer ' . $this->apiKey, 'Content-Type: application/json', 'Accept: application/json'], $headers));
+        curl_setopt($curlSession, CURLOPT_HTTPHEADER, array_merge(['Authorization: Bearer ' . $this->apiKey, 'Accept: application/json'], $headers));
         curl_setopt($curlSession, CURLOPT_HEADERFUNCTION, function ($curl, $header) {
             $this->rawResponseHeaders[] = $header;
 
             return strlen($header);
         });
 
-        $this->setPostData($curlSession, $method, $params);
+        if ($this->methodHasBody($method)) {
+            curl_setopt($curlSession, CURLOPT_CUSTOMREQUEST, $method);
+            curl_setopt($curlSession, CURLOPT_POSTFIELDS, $body);
+        }
         $this->setSslVerification($curlSession);
 
         $apiResult = curl_exec($curlSession);
         $headerInfo = curl_getinfo($curlSession);
+        $error = curl_error($curlSession);
+        curl_close($curlSession);
 
         $this->debug('Raw result: ' . $apiResult);
-
-        $apiResultJson = json_decode($apiResult);
-        $apiResultHeaders = $this->parseRawHeaders();
         $this->resetRawHeaders();
 
+        return ['http_code' => (int) $headerInfo['http_code'], 'body' => $apiResult, 'error' => $error];
+    }
+
+    /**
+     * Turn a raw response into the value returned to callers: the decoded JSON (or raw body)
+     * on success, or an error object with error / errorcode / errormessage.
+     */
+    protected function buildResult(array $response)
+    {
         $result = new \stdClass();
         $result->status = false;
 
         // CURL failed
-        if ($apiResult === false) {
+        if ($response['body'] === false) {
             $result->error = true;
-            $result['errorcode'] = 0;
-            $result['errormessage'] = curl_error($curlSession);
-            curl_close($curlSession);
+            $result->errorcode = 0;
+            $result->errormessage = $response['error'];
 
             return $result;
         }
 
-        curl_close($curlSession);
-
-        if ($headerInfo['http_code'] == '429') {
-            return $this->handleRateLimitReached($endpoint, $params, $method, $filters, $headers);
-        }
-
         // API returns error
-        if (! in_array($headerInfo['http_code'], ['200', '201', '204'])) {
+        if (! in_array($response['http_code'], [200, 201, 204])) {
             $result->error = true;
-            $result->errorcode = $headerInfo['http_code'];
-            $result->errormessage = json_decode($apiResult);
+            $result->errorcode = $response['http_code'];
+            $result->errormessage = json_decode($response['body']);
 
             return $result;
         }
 
         // API returns success
-        $result->status = true;
-        $result = (($apiResultJson === null) ? $apiResult : $apiResultJson);
+        $apiResultJson = json_decode($response['body']);
 
-        return $result;
+        return (($apiResultJson === null) ? $response['body'] : $apiResultJson);
+    }
+
+    protected function methodHasBody($method): bool
+    {
+        return in_array($method, [self::METHOD_POST, self::METHOD_PUT, self::METHOD_DELETE, self::METHOD_PATCH]);
+    }
+
+    /**
+     * Add the client's Idempotency-Key to a write request, unless the caller already set one.
+     */
+    protected function withIdempotencyHeader($method, array $headers): array
+    {
+        if ($this->idempotencyKey === null || ! $this->methodHasBody($method)) {
+            return $headers;
+        }
+        foreach ($headers as $header) {
+            if (stripos($header, 'Idempotency-Key:') === 0) {
+                return $headers;
+            }
+        }
+        $headers[] = 'Idempotency-Key: ' . $this->idempotencyKey;
+
+        return $headers;
     }
 
     /**
@@ -185,15 +347,19 @@ class HttpClient
             $filters = array_filter($filters, function ($value) {
                 return $value !== null;
             });
-            $i = 0;
+            $pairs = [];
             foreach ($filters as $key => $value) {
-                if ($i == 0) {
-                    $endpoint .= '?';
+                // A list is sent as repeated `key[]=value` pairs, e.g. statuses[]=active&statuses[]=frozen
+                if (is_array($value)) {
+                    foreach ($value as $item) {
+                        $pairs[] = $key . '[]=' . urlencode($item);
+                    }
                 } else {
-                    $endpoint .= '&';
+                    $pairs[] = $key . '=' . urlencode($value);
                 }
-                $endpoint .= $key . '=' . urlencode($value);
-                $i++;
+            }
+            if (! empty($pairs)) {
+                $endpoint .= '?' . implode('&', $pairs);
             }
         }
 
@@ -232,19 +398,6 @@ class HttpClient
     protected function getRemainingRateLimit(array $apiResultHeaders)
     {
         return (array_key_exists('x-ratelimit-remaining', $apiResultHeaders)) ? $apiResultHeaders['x-ratelimit-remaining'] : null;
-    }
-
-    protected function setPostData($curlSession, $method, $params): void
-    {
-        if (! in_array($method, [self::METHOD_POST, self::METHOD_PUT, self::METHOD_DELETE, self::METHOD_PATCH])) {
-            return;
-        }
-
-        $data = $this->prepareData($params);
-        $this->debug('Data: ' . $data);
-
-        curl_setopt($curlSession, CURLOPT_CUSTOMREQUEST, $method);
-        curl_setopt($curlSession, CURLOPT_POSTFIELDS, $data);
     }
 
     protected function setSslVerification($curlSession): void

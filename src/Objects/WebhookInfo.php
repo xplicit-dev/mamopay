@@ -18,4 +18,7 @@ class WebhookInfo
 
     /** @var string Authentication header */
     public string $auth_header;
+
+    /** @var string|null HMAC-SHA256 signing secret. Only returned once, when the webhook is created. */
+    public ?string $signing_secret;
 }

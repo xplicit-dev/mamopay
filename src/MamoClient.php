@@ -19,6 +19,28 @@ class MamoClient
     }
 
     /**
+     * Return a copy of this client that sends an `Idempotency-Key` header on write requests
+     * (POST, PUT, PATCH, DELETE), so an interrupted request can be retried without being processed twice.
+     * The original client is unchanged.
+     *
+     * A key can be used once per endpoint (kept for about 7 days). Re-sending it after the first request
+     * succeeded, or while it is still running, returns 409 with error_code IDEMPOTENCY_KEY_NOT_UNIQUE.
+     * Use one key per logical operation, for example:
+     *
+     *     $client->withIdempotencyKey('payout-' . $orderId)->payout()->issue(...);
+     *
+     * @param string $idempotencyKey A unique key, such as a UUID
+     * @return static
+     */
+    public function withIdempotencyKey(string $idempotencyKey)
+    {
+        $client = clone $this;
+        $client->httpClient = $this->httpClient->withIdempotencyKey($idempotencyKey);
+
+        return $client;
+    }
+
+    /**
      * fetch business info
      *
      * @return BusinessInfo
@@ -124,5 +146,45 @@ class MamoClient
     public function invoice()
     {
         return (new Invoice($this->httpClient));
+    }
+
+    /**
+     * Wallets (Apple Pay / Google Pay tokens)
+     *
+     * @return Wallet
+     */
+    public function wallet()
+    {
+        return (new Wallet($this->httpClient));
+    }
+
+    /**
+     * Marketplace (seller-led)
+     *
+     * @return Marketplace
+     */
+    public function marketplace()
+    {
+        return (new Marketplace($this->httpClient));
+    }
+
+    /**
+     * Disputes
+     *
+     * @return Dispute
+     */
+    public function dispute()
+    {
+        return (new Dispute($this->httpClient));
+    }
+
+    /**
+     * Expenses
+     *
+     * @return Expenses
+     */
+    public function expense()
+    {
+        return (new Expenses($this->httpClient));
     }
 }

@@ -6,7 +6,7 @@ The MamoPay PHP library offers seamless integration with the MamoPay API for PHP
 
 ## Requirements
 
-A minimum of PHP 5.6.0 up to 8.1
+PHP 7.4 or later, with the `curl` extension
 
 ## Installation
 
@@ -61,6 +61,20 @@ $client->me();
 $client->mybalance();
 ```
 
+### Idempotency
+
+Every write request (POST, PUT, PATCH, DELETE) accepts an optional `Idempotency-Key` header, so a request interrupted by a timeout can be retried without being processed twice. `withIdempotencyKey()` returns a copy of the client that sends the key on its write requests; the original client is unchanged. Use one key per operation:
+
+```php
+$response = $client->withIdempotencyKey('payout-' . $orderId)->payout()->issue($iban, 100, 'Acme');
+```
+
+A key can be used once per endpoint (kept for about 7 days). Sending it again after the first request succeeded, or while it is still running, returns `409` with `error_code` `IDEMPOTENCY_KEY_NOT_UNIQUE` and is not processed. See https://docs.mamopay.com/reference/idempotency
+
+### Errors
+
+On failure, methods return an object with `error = true`, `errorcode` (the HTTP status, or `0` when the request could not be sent) and `errormessage` (the decoded error body: `messages`, `error_code` and, for validation errors, `errors`). See https://docs.mamopay.com/reference/errors
+
 # Supported Resources
 
 - [Links](#links-section)
@@ -71,6 +85,10 @@ $client->mybalance();
 - [Recipient](#recipient-section)
 - [Card](#card-section)
 - [Invoice](#invoice-section)
+- [Wallet (Apple Pay / Google Pay)](#wallet-section)
+- [Marketplace](#marketplace-section)
+- [Dispute](#dispute-section)
+- [Expenses](#expenses-section)
 
 ### Use of Unlisted Resources
 
@@ -90,7 +108,7 @@ The resource to generate vanilla and subscription payment links
 
 - generate vanilla payment link:
 
-see params here https://mamopay.readme.io/reference/post_links
+see params here https://docs.mamopay.com/reference/post_links
 
 ```php
 $params = ['is_widget' => true , 'save_card'=>true];
@@ -105,7 +123,7 @@ $response = $client->links()->create($title,$amount,$returnUrl,$params);
 
 this will return a \MamoPay\Api\Objects\PaymentLink object
 
-refer: https://mamopay.readme.io/reference/payment-link-object
+refer: https://docs.mamopay.com/reference/payment-link-object
 
 ```php
 $id = $response->id;
@@ -113,10 +131,26 @@ $id = $response->id;
 $payment_url = $response->payment_url;
 ```
 
-- Fetching all Payment Links:
+Useful optional `$params` (see https://docs.mamopay.com/reference/post_links):
 
 ```php
-$client->links()->all();
+$params = [
+    // stop every email Mamo sends to the customer (send_customer_receipt is deprecated)
+    'send_customer_comms' => false,
+    // split each payment across up to 50 recipients (all items must use the same mode)
+    'payout_shares' => [
+        ['recipient_id' => 'REP-...', 'percentage_to_recipient' => 10, 'recipient_pays_fees' => false],
+    ],
+    // prefill the customer at checkout
+    'email' => 'customer@example.com',
+    'phone_number' => '+971500000000',
+];
+```
+
+- Fetching all Payment Links (paginated):
+
+```php
+$client->links()->all($page, $perPage);
 ```
 
 - Update Payment Link:
@@ -149,7 +183,7 @@ $charge = $client->transaction()->create($card_id,$amount);
 
 this will return a \MamoPay\Api\Objects\TransactionInfo object
 
-refer : https://mamopay.readme.io/reference/charge-object
+refer : https://docs.mamopay.com/reference/charge-object
 
 ```php
 $chargeID = $charge->id;
@@ -161,10 +195,19 @@ $chargeID = $charge->id;
 $client->transaction()->get($chargeID);
 ```
 
-- Fetch all Transactions
+- Fetch all Transactions (optional filters: `start_date`, `end_date`, `link_identifier`, `order_by[field]`, `order_by[direction]`)
 
 ```php
-$client->transaction()->all($page, $perPage);
+$client->transaction()->all($page, $perPage, ['start_date' => '2026-01-01', 'order_by[direction]' => 'asc']);
+```
+
+- MIT options: `send_customer_comms`, `custom_data`, `external_id`, `hold_and_charge_later`, and `payouts_share` to split this payment with a recipient
+
+```php
+$client->transaction()->create($card_id, $amount, 'AED', [
+    'hold_and_charge_later' => true,
+    'payouts_share' => ['recipient_id' => 'REP-...', 'percentage_to_recipient' => 20, 'recipient_pays_fees' => false],
+]);
 ```
 
 - Fetch Transaction Info (includes `refunds[]` breakdown and `max_refund_amount` on the returned TransactionInfo object)
@@ -298,32 +341,116 @@ Initiates an international payout to an existing recipient (created via the Crea
 ```php
 $response = $client->payout()->createInternational($recipient_id,$reason,$source_amount,null,'description');
 
-// an Idempotency-Key header is always sent; pass your own as the last argument to control retries
-$response = $client->payout()->createInternational($recipient_id,$reason,$source_amount,null,'description','my-idempotency-key');
+// an Idempotency-Key header is always sent; pass your own to control retries.
+// $reason is one of the Payout::REASON_* constants; relationship is required for the India corridor.
+$response = $client->payout()->createInternational($recipient_id,Payout::REASON_SUPPLIER_PAYMENT,$source_amount,null,'description','my-idempotency-key',RecipientInfo::RELATIONSHIP_SUPPLIER);
 ```
+
+Retrying with a key whose first request succeeded returns `409 IDEMPOTENCY_KEY_NOT_UNIQUE` (not the original payout); look the payout up with `$client->payout()->all()` instead.
 
 ## Webhook <a name="webhook-section"></a>
 
 -Webhook registration for updates on one-off payment statuses and subscription payment statuses.
 
 ```php
-$client->webhook()->create($uri,$events,'authentication header');
+$client->webhook()->create($uri,$events,$authHeader);
 ```
 
 this will return \MamoPay\Api\Objects\WebhookInfo object
 
+Mamo calls your endpoint with a test `POST` (body `{"ping":"pong"}`) before saving the webhook, so the URL must be publicly reachable and answer with a `2xx` status, otherwise registration fails with `422 Webhook is unreachable`.
+
+- Authentication header (`auth_header`)
+
+`auth_header` is an optional secret **you choose**. Mamo sends it back unchanged as the `Authorization` header on every delivery to your URL, including the registration ping, so your endpoint can reject requests that don't carry it.
+
+1. Generate a random secret once and keep it in your config or environment (not in code):
+
+```php
+// run once, e.g. in a setup script or `php -r`
+$authHeader = 'Bearer ' . bin2hex(random_bytes(32));
+// store it, e.g. MAMO_WEBHOOK_AUTH="Bearer 3f9a...c41e" in your .env
+```
+
+Any string works. `Bearer <random>` is the format Mamo suggests. Don't use `<` or `>`: Mamo removes anything inside angle brackets, and leading/trailing spaces.
+
+2. Register the webhook with it:
+
+```php
+$authHeader = getenv('MAMO_WEBHOOK_AUTH');
+
+$response = $client->webhook()->create('https://example.com/mamo', WebhookEvent::ALL_CURRENT_EVENT_TYPES, $authHeader);
+```
+
+Calling `create()` again with the URL of an existing webhook replaces its `auth_header` with the one you send, or **clears it if you leave it out**, so always pass it. To rotate it, make your handler accept both the old and the new value, call `update()` with the new one, then drop the old value.
+
+3. Check it in your webhook handler: see step 1 of the handler under *Verify a delivery* below.
+
 - WebhookEvent class contain all event constants
+
+The `charge.*` events were renamed to `payment.*`. Mamo dispatches both names for the same event, so subscribe to one or the other, not both. `ALL_EVENT_TYPES` is the legacy list (`charge.*` names, unchanged from v2.2.0); `ALL_CURRENT_EVENT_TYPES` has every current event with the `payment.*` names, including disputes, expenses, card transactions and marketplace events.
 
 ```php
 use MamoPay\Api\Events\WebhookEvent;
 
+// legacy list (charge.* names)
+$response = $client->webhook()->create("https://example.com/mamo",WebhookEvent::ALL_EVENT_TYPES,$authHeader);
 
+// every current event (payment.* names)
+$response = $client->webhook()->create("https://example.com/mamo",WebhookEvent::ALL_CURRENT_EVENT_TYPES,$authHeader);
 
-$response = $client->webhook()->create("http://example.com",WebhookEvent::ALL_EVENT_TYPES,'authentication header');
-
-$response = $client->webhook()->create("http://example.com",[WebhookEvent::CHARGE_CARD_VERIFIED,WebhookEvent::CHARGE_SUCCEEDED]);
+$response = $client->webhook()->create("https://example.com/mamo",[WebhookEvent::PAYMENT_SUCCEEDED,WebhookEvent::PAYMENT_FAILED],$authHeader);
 
 $webhookId = $response->id;
+
+// Returned only once, when the webhook is created. Store it securely.
+$signingSecret = $response->signing_secret;
+```
+
+- Verify a delivery
+
+Check both the `Authorization` header (your `auth_header`) and the `Mamo-Signature` header (HMAC-SHA256 of the raw body, keyed with `signing_secret`). The registration ping `{"ping":"pong"}` carries your `auth_header` but is never signed, so answer it with `200` after the `Authorization` check. Webhooks created before signing was introduced (2026-10-26) have no `signing_secret`; for those, the `auth_header` check is the only one available (or delete and re-create the webhook to get a secret).
+
+```php
+use MamoPay\Api\Events\WebhookEvent;
+use MamoPay\Api\Webhook;
+
+$authHeader    = getenv('MAMO_WEBHOOK_AUTH');           // the auth_header you registered
+$signingSecret = getenv('MAMO_WEBHOOK_SIGNING_SECRET'); // signing_secret from create()
+
+$rawBody = file_get_contents('php://input');
+
+// 1. Authorization header must match your auth_header (constant-time comparison).
+//    Some Apache/FastCGI setups strip Authorization from $_SERVER; fall back to the alternatives.
+$received = $_SERVER['HTTP_AUTHORIZATION']
+    ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION']
+    ?? (function_exists('getallheaders') ? (array_change_key_case(getallheaders())['authorization'] ?? '') : '');
+
+if (! hash_equals($authHeader, trim($received))) {
+    http_response_code(401);
+    exit;
+}
+
+// 2. The registration ping is not signed: acknowledge it.
+if (json_decode($rawBody, true) === ['ping' => 'pong']) {
+    http_response_code(200);
+    exit;
+}
+
+// 3. Every event delivery to a signed webhook must carry a valid Mamo-Signature.
+if (! Webhook::verifySignature($rawBody, $_SERVER['HTTP_MAMO_SIGNATURE'] ?? null, $signingSecret)) {
+    http_response_code(401);
+    exit;
+}
+
+http_response_code(200); // reply 2xx quickly; Mamo retries non-2xx up to 5 times
+
+$event = json_decode($rawBody);
+switch (WebhookEvent::normalize($event->event_type)) { // maps legacy charge.* names to payment.*
+    case WebhookEvent::PAYMENT_SUCCEEDED:
+        // ...
+        break;
+}
 ```
 
 - Fetches all registered webhooks for a given business
@@ -332,10 +459,12 @@ $webhookId = $response->id;
 $client->webhook()->all();
 ```
 
-- update webhook details
+- update webhook details (pass `null` to keep the current URL or event list; the event list sent replaces the current one)
 
 ```php
-$client->webhook()->update($webhookId,"http://example.com",WebhookEvent::ALL_EVENT_TYPES,'authentication header');
+$client->webhook()->update($webhookId,"https://example.com/mamo",WebhookEvent::ALL_CURRENT_EVENT_TYPES,$authHeader);
+
+$client->webhook()->update($webhookId,null,[WebhookEvent::PAYMENT_SUCCEEDED]);
 ```
 
 - Delete a registered webhook
@@ -368,8 +497,10 @@ $recipient = (new RecipientInfo())->set([
     'last_name' => 'Doe',
     'email' => 'john.doe@example.com',
     'relationship' => RecipientInfo::RELATIONSHIP_CUSTOMER,
-    'reason' => 'Payment for services',
     'eid_number' => '784-XXXX-XXXXXXX-0',
+    'nationality' => 'ARE',             // ISO 3166-1 alpha-3
+    'date_of_birth' => '1990-01-31',    // YYYY-MM-DD
+    'phone_number' => '+971500000000',  // required for some corridors
     'address' => (new Address())->set([
         'address_line1' => '123 Main Street',
         'address_line2' => 'Apt 4B',
@@ -403,8 +534,10 @@ $recipient = (new RecipientInfo())->set([
     'last_name' => 'Doe',
     'email' => 'john.doe@example.com',
     'relationship' => RecipientInfo::RELATIONSHIP_CUSTOMER,
-    'reason' => 'Payment for services',
     'eid_number' => '784-XXXX-XXXXXXX-0',
+    'nationality' => 'ARE',             // ISO 3166-1 alpha-3
+    'date_of_birth' => '1990-01-31',    // YYYY-MM-DD
+    'phone_number' => '+971500000000',  // required for some corridors
     'address' => (new Address())->set([
         'address_line1' => '123 Main Street',
         'address_line2' => 'Apt 4B',
@@ -561,6 +694,25 @@ $client->card()->expenseReceipts($page, $perPage);
 $client->card()->getExpenseReceipt($identifier);
 ```
 
+- List cards (corporate debit/credit cards; partner and VCC cards are listed by `listPartnerCards()`)
+
+```php
+$client->card()->list($page, $perPage, $search, $cardHolderIds, ['active', 'frozen'], ['virtual']);
+```
+
+- Reveal virtual corporate card details (encrypted `pan` and `cvv`; never log or store them)
+
+```php
+$client->card()->reveal($cardId, $sessionId);
+```
+
+- Create card reroute / Authorize card payment (available on request in production)
+
+```php
+$client->card()->createReroute($cardId, $savedCardId);
+$client->card()->authorizePayment($cardPlatformId, 100, 'AED');
+```
+
 ## Invoice <a name="invoice-section"></a>
 
 Create Invoice - API to create and send an invoice to a customer via email.
@@ -569,16 +721,83 @@ Create Invoice - API to create and send an invoice to a customer via email.
 $response = $client->invoice()->create(
     amount: 100.00,
     email: 'customer@example.com',
-    amount_currency: 'AED',   // AED, USD, EUR, GBP or SAR
+    amount_currency: 'AED',
     description: 'Consulting services',
+    customer_type: 'individual',  // required: individual (default) or business
+    first_name: 'Sara',           // required
+    last_name: 'Ali',             // required
 );
 
-// additional documented options are available as optional params:
-// customer_type, first_name, last_name, phone_number, vat_enabled,
+// other documented options: phone_number, vat_enabled,
 // plus via $params: additional_heading, additional_details, additional_cc_emails,
-// include_external_id, external_id, processing_fee_percentage, processing_fee_amount
+// include_external_id, external_id, processing_fee_percentage, processing_fee_amount,
+// and for business customers: business_name, address, city, country, uae_tax_reference_number
 
 $invoiceId = $response->id;
+```
+
+## Wallet (Apple Pay / Google Pay) <a name="wallet-section"></a>
+
+Exchange a wallet payment token from your own checkout for a single-use token, then charge it against a payment link. The amount, currency and customer come from the link, so create it with a fixed `amount` and the customer's `email`.
+
+```php
+// Apple Pay: the paymentData object from the Apple Pay sheet
+$token = $client->wallet()->applePayToken($applePayPaymentData);
+$payment = $client->transaction()->chargeApplePay($paymentLinkId, $token->token, $customerIp);
+
+// Google Pay: paymentData.paymentMethodData.tokenizationData.token (JSON string or decoded)
+$token = $client->wallet()->googlePayToken($googlePayToken);
+$payment = $client->transaction()->chargeGooglePay($paymentLinkId, $token->token);
+```
+
+## Marketplace <a name="marketplace-section"></a>
+
+Seller-led marketplace: create payment links on connected sellers' Mamo accounts and earn a commission. Must be enabled for your account (otherwise `403 FORBIDDEN_ACCESS`).
+
+```php
+$client->marketplace()->requestConnection('seller@example.com');
+
+$connections = $client->marketplace()->connections('accepted', $page, $perPage);
+$sellerId = $connections->data[0]->seller->identifier; // MER-...
+
+$link = $client->marketplace()->createLink($sellerId, 'Order #1001', [
+    'amount' => 250,
+    'payouts_share' => ['percentage_to_recipient' => 10, 'recipient_pays_fees' => false],
+]);
+```
+
+## Dispute <a name="dispute-section"></a>
+
+```php
+$client->dispute()->all($page, $perPage);
+$client->dispute()->get($paymentId);
+```
+
+## Expenses <a name="expenses-section"></a>
+
+```php
+$expenses = $client->expense();
+
+$expenses->categories('travel');                               // List expense categories
+$expenses->searchTransactions('2026-01-01', '2026-01-31');      // Search expense transactions
+$expenses->getTransaction($transactionId);                      // CTX-... or EXP-...
+$expenses->updateTransaction($transactionId, [
+    'category_identifier' => $categoryId,
+    'vendor_identifier' => $vendorId,
+    'status' => \MamoPay\Api\Expenses::STATUS_PENDING_REVIEW,
+]);
+
+// Accounting lookups (optionally scoped to a transaction, filtered by name)
+$expenses->vendors($transactionId, 'acme');
+$expenses->taxRates();
+$expenses->expenseAccounts();
+$expenses->paymentAccounts();
+
+// Receipts: PNG, JPG, HEIC, WebP or PDF, up to 10 MB each and 5 per request
+$expenses->uploadReceipts($transactionId, ['/path/to/receipt.pdf']);
+$expenses->deleteReceipt($transactionId, $receiptId);
+
+$expenses->update($expenseId, ['vat_amount' => 5.25]);         // PATCH /expenses/{id}
 ```
 
 

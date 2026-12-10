@@ -145,4 +145,45 @@ class ApiIntegrationTest extends TestCase
         $receipts = $this->client()->card()->expenseReceipts(1, 10);
         $this->assertFalse(isset($receipts->error));
     }
+
+    public function testPaymentLinksListIsPaginated()
+    {
+        $links = $this->client()->links()->all(1, 5);
+        $this->assertFalse(isset($links->error));
+    }
+
+    public function testDisputesList()
+    {
+        $disputes = $this->client()->dispute()->all(1, 5);
+        $this->assertFalse(isset($disputes->error));
+        $this->assertObjectHasProperty('pagination_meta', $disputes);
+    }
+
+    public function testCardsList()
+    {
+        $cards = $this->client()->card()->list(1, 5, null, [], ['active']);
+        $this->assertFalse(isset($cards->error));
+        $this->assertObjectHasProperty('data', $cards);
+    }
+
+    public function testExpenseCategoriesAndSearch()
+    {
+        $expenses = $this->client()->expense();
+
+        $categories = $expenses->categories(null, 1, 5);
+        $this->assertFalse(isset($categories->error));
+
+        $search = $expenses->searchTransactions(null, null, 1, 5);
+        $this->assertFalse(isset($search->error));
+    }
+
+    public function testMarketplaceConnectionsList()
+    {
+        // Seller-led marketplace is gated; 403 means it is not enabled for this key
+        $connections = $this->client()->marketplace()->connections(null, 1, 5);
+        if (isset($connections->error) && ($connections->errorcode ?? null) == 403) {
+            $this->markTestSkipped('Seller-led marketplace not enabled for this API key.');
+        }
+        $this->assertFalse(isset($connections->error));
+    }
 }

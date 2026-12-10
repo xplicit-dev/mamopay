@@ -28,4 +28,16 @@ class Bank
 
     /** @var string Bank country */
     public string $country;
+
+    /** @var string|null Bank sort code (for example for UK banks) */
+    public ?string $sort_code;
+
+    /** @var string|null Bank routing number, digits only (for example for US banks) */
+    public ?string $routing_number;
+
+    /** @var string|null Account type: cacc (current) or svgs (savings) */
+    public ?string $account_type;
+
+    const ACCOUNT_TYPE_CURRENT = 'cacc';
+    const ACCOUNT_TYPE_SAVINGS = 'svgs';
 }

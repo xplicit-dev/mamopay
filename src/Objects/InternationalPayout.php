@@ -12,11 +12,17 @@ class InternationalPayout
 {
     use PropertySetterTrait;
 
-    /** @var string Unique identifier of the international payout */
+    /** @var string Unique identifier of the international payout (PYT-...) */
     public string $id;
 
+    /** @var string Same value as id */
+    public string $identifier;
+
+    /** @var string|null Relationship between you and the recipient, if provided on the request */
+    public ?string $relationship;
+
     /**
-     * Current status of the payout.
+     * Current status of the payout: Processing, Processed, Failed or Held by bank.
      *
      * @var string
      */
@@ -37,11 +43,11 @@ class InternationalPayout
     /** @var string Free-text description of what the payout is for */
     public string $description;
 
-    /** @var string Amount deducted from the merchant's balance (AED) */
-    public string $source_amount;
+    /** @var float The AED amount converted and sent to the recipient, after the payout fee and VAT are taken out */
+    public float $source_amount;
 
-    /** @var string Amount received by the recipient, in the destination currency */
-    public string $amount;
+    /** @var float Amount received by the recipient, in the destination currency */
+    public float $amount;
 
     /** @var string Destination currency */
     public string $currency;

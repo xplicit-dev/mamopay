@@ -49,7 +49,7 @@ class Subscription
      * Note: this only creates the subscription object; attach the returned subscription identifier to a payment
      * link using the `subscription_id` attribute on the Links create/update APIs.
      *
-     * @param string $frequency One of: daily, weekly, monthly, annually, test (daily and test are sandbox-only)
+     * @param string $frequency One of: weekly, monthly, annually, test (test is sandbox-only)
      * @param int $frequency_interval Defines how often this subscription will run based on the frequency
      * @param string $end_date Optional. The last date this subscription could run on (YYYY-MM-DD)
      * @param int $payment_quantity Optional. Number of times this subscription will occur. Ignored if end_date is set
@@ -58,7 +58,7 @@ class Subscription
      * @param array $params Additional parameters
      * @return object
      */
-    public function create(string $frequency, int $frequency_interval, string $end_date = '', int $payment_quantity = null, string $weekly_start_day = '', int $monthly_start_date = null, array $params = [])
+    public function create(string $frequency, int $frequency_interval, string $end_date = '', ?int $payment_quantity = null, string $weekly_start_day = '', ?int $monthly_start_date = null, array $params = [])
     {
         $params = array_merge([
             'frequency' => $frequency,

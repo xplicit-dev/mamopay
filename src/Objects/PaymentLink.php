@@ -68,8 +68,14 @@ class PaymentLink
     /** @var bool Adds the ability to verify a payment through a QR code. */
     public bool $enable_qr_code;
 
-    /** @var bool Enables the sending of customer receipts. */
+    /**
+     * @var bool Enables the sending of customer receipts.
+     * @deprecated Use $send_customer_comms
+     */
     public bool $send_customer_receipt;
+
+    /** @var bool Whether Mamo sends any email to the customer (receipts, refunds, subscription updates). Default true. */
+    public bool $send_customer_comms;
 
     /** @var array An array of accepted payment methods, card always apart of default option. Example: ['card', 'wallet'] */
     public array $payment_methods;
@@ -98,8 +104,17 @@ class PaymentLink
     /** @var bool Indicates whether to place the payment on hold and charge it later using the "captures" API. */
     public bool $hold_and_charge_later;
 
-    /** @var object payouts_share object. */
+    /**
+     * @var object payouts_share object.
+     * @deprecated Legacy mirror of payout_shares[0]; use $payout_shares
+     */
     public object $payouts_share;
+
+    /** @var array Split of each payment across up to 50 recipients */
+    public array $payout_shares;
+
+    /** @var string|null The phone number of the customer which will pre-populate at checkout. */
+    public ?string $phone_number;
 
     /** @var string|null The identifier of an existing subscription attached to this payment link (recommended way to create subscription links). */
     public ?string $subscription_id = null;
