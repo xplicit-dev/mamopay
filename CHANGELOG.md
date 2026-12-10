@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.1
+
+Re-release of 2.3.0 with no code changes. Packagist had indexed the 2.3.0 tag before it was moved to a rewritten commit and kept the earlier commit, so its 2.3.0 no longer matched the repository. Use 2.3.1.
+
 ## 2.3.0
 
 Brings the client in line with the Mamo API changelog (https://docs.mamopay.com/changelog).
