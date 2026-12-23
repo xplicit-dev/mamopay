@@ -19,9 +19,11 @@ class Cards
     }
 
     /**
-     * Create Virtual Corporate Card
+     * Create Partner Card (original endpoint, POST /vcc_cards)
      *
-     * Issues a virtual card (VCC) to one of your business's users, with a spending limit you set.
+     * Issues a Partner card (formerly "virtual corporate card") to one of your business's users, with a spending
+     * limit you set. It creates the same card as createPartnerCard(), which returns more of the card and is the
+     * one Mamo recommends for new integrations; both appear in listPartnerCards().
      * If `transactions_limit` is omitted the card allows 1 transaction. Available on request (403 until enabled).
      *
      * Always send an Idempotency-Key (see MamoClient::withIdempotencyKey()): repeating an identical request
@@ -54,7 +56,8 @@ class Cards
     }
 
     /**
-     * Reveal Virtual Corporate Card details
+     * Reveal Partner Card details (POST /vcc_cards/{identifier})
+     * Works for every Partner card, whichever endpoint issued it (create() or createPartnerCard()).
      * Returns the card number (`pan`) and `cvv` as encrypted payloads, with the card holder name and expiry date.
      * These are full card credentials: don't log or store them.
      *

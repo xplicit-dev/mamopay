@@ -118,6 +118,32 @@ class Recipient
     }
 
     /**
+     * List recipient scheduled payouts
+     * Each payment with a share to this recipient, newest first, with when that share is paid out:
+     * `scheduled_payout_date`, `schedule_source` (default, release_date or rolled_over), `status`
+     * (awaiting_settlement, scheduled, processed or failed) and `payout_id`. `summary` is the recipient's
+     * next payout (next_payout_date, expected_amount, currency, below_minimum).
+     *
+     * @param string $recipientIdentifier Recipient Identifier
+     * @param int|null $page
+     * @param int|null $per_page Defaults to 100, maximum 1000
+     * @return object{
+     *     data: array<object>,
+     *     summary: object,
+     *     pagination_meta: object,
+     * }
+     */
+    public function scheduledPayouts(string $recipientIdentifier, ?int $page = null, ?int $per_page = null)
+    {
+        return $this->httpClient->sendRequest(
+            $this->endpoint . '/' . $recipientIdentifier . '/scheduled_payouts',
+            [],
+            HttpClient::METHOD_GET,
+            ['page' => $page, 'per_page' => $per_page]
+        );
+    }
+
+    /**
      * Validate IBAN
      * Validates a UAE IBAN and returns the bank it belongs to. Useful for verifying a recipient's bank details
      * before creating them. Always returns 200 OK for a well-formed request - an invalid IBAN is reflected by

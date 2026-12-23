@@ -177,6 +177,37 @@ class ApiIntegrationTest extends TestCase
         $this->assertFalse(isset($search->error));
     }
 
+    public function testPayoutSchedule()
+    {
+        $schedule = $this->client()->payout()->schedule();
+        $this->assertFalse(isset($schedule->error));
+        $this->assertContains($schedule->frequency, ['daily', 'weekly', 'monthly', 'custom']);
+    }
+
+    public function testRecipientScheduledPayouts()
+    {
+        $recipients = $this->client()->recipient()->all(['page' => 1, 'per_page' => 1]);
+        $first = $recipients->data[0] ?? null;
+        if ($first === null) {
+            $this->markTestSkipped('No recipient on this account.');
+        }
+        $id = $first->id ?? $first->identifier;
+
+        $payouts = $this->client()->recipient()->scheduledPayouts($id, 1, 5);
+        $this->assertFalse(isset($payouts->error));
+        $this->assertObjectHasProperty('summary', $payouts);
+    }
+
+    public function testMarketplacePaymentsList()
+    {
+        // Seller-led marketplace is gated; 403 means it is not enabled for this key
+        $payments = $this->client()->marketplace()->payments([], 1, 5);
+        if (isset($payments->error) && ($payments->errorcode ?? null) == 403) {
+            $this->markTestSkipped('Seller-led marketplace not enabled for this API key.');
+        }
+        $this->assertFalse(isset($payments->error));
+    }
+
     public function testMarketplaceConnectionsList()
     {
         // Seller-led marketplace is gated; 403 means it is not enabled for this key

@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.4.0
+
+Covers the Mamo API changes published since 2.3.1 (https://docs.mamopay.com/changelog).
+
+### Added
+
+- **Payout schedule**: `payout()->schedule()` and `payout()->updateSchedule($frequency, $dayOfWeek, $dayOfMonth)` (`GET` / `PATCH /payouts/schedule`), with `Payout::SCHEDULE_*` constants.
+- **Recipient scheduled payouts**: `recipient()->scheduledPayouts($recipientId, $page, $perPage)` (`GET /recipients/{id}/scheduled_payouts`).
+- **Payment release date**: `transaction()->updateReleaseDate($paymentId, $releaseDate)` (`PATCH /payments/{id}/payouts_share`); pass `null` to release the hold.
+- **Marketplace payments**: `marketplace()->payments($filters, $page, $perPage)`, `getPayment()`, `refundPayment()` (`/marketplace/payments`). Refunds are shared with the seller in the ratio of the original split.
+- **Apple Pay certificates** for native iOS Apple Pay: `wallet()->createApplePayCertificateSigningRequest()`, `uploadApplePayCertificate()` and `uploadApplePayCertificateFile()` (converts `apple_pay.cer` to the base64 PEM the API expects).
+- `TransactionInfo::$payout_shares` (now returned by `GET /payments` and `GET /payments/{id}`) and `TransactionInfo::$seller` (marketplace payments and their webhooks).
+- `release_date` on `payout_shares` items of payment links is now honored by the API; documented on `links()->create()` / `update()`.
+- Docs: `docs/` synced with docs.mamopay.com (9 new endpoint pages, 4 new changelog entries).
+
+### Changed
+
+- Documentation only: `card()->create()` / `card()->reveal()` (`/vcc_cards`) are now called Partner cards, matching Mamo's docs; `reveal()` works for every Partner card. No behaviour change.
+- `composer.json` no longer has a `version` field; Packagist takes the version from the git tag.
+
 ## 2.3.1
 
 Re-release of 2.3.0 with no code changes. Packagist had indexed the 2.3.0 tag before it was moved to a rewritten commit and kept the earlier commit, so its 2.3.0 no longer matched the repository. Use 2.3.1.

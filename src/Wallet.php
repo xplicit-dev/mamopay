@@ -60,6 +60,63 @@ class Wallet
     }
 
     /**
+     * Create Apple Pay certificate signing request
+     * First step of setting up the Apple Pay Payment Processing Certificate for native Apple Pay in an iOS app.
+     * Save `content` as a .csr file and upload it to Apple (merchant identifier > Apple Pay Payment Processing
+     * Certificate > Create Certificate); Apple returns apple_pay.cer for uploadApplePayCertificateFile().
+     * A request expires after 24 hours and only the latest one can be used.
+     *
+     * @return object{
+     *     identifier: string,
+     *     content: string,
+     *     expired_at: string,
+     * }
+     */
+    public function createApplePayCertificateSigningRequest()
+    {
+        return $this->httpClient->sendRequest('/apple_pay/certificate_signing_requests', new \stdClass(), HttpClient::METHOD_POST);
+    }
+
+    /**
+     * Upload Apple Pay certificate
+     * Sends the certificate Apple issued for your latest signing request, already encoded as the API expects:
+     * the certificate in PEM, then base64 (`openssl x509 -inform der -in apple_pay.cer | base64`).
+     * To upload the apple_pay.cer file directly, use uploadApplePayCertificateFile().
+     *
+     * @param string $content base64 of the PEM certificate
+     * @return object{id: string, public_key_hash: string, valid_from: string}
+     */
+    public function uploadApplePayCertificate(string $content)
+    {
+        return $this->httpClient->sendRequest('/apple_pay/certificates', ['content' => $content], HttpClient::METHOD_POST);
+    }
+
+    /**
+     * Upload Apple Pay certificate from the apple_pay.cer file Apple issued (DER), or from a PEM file.
+     * Does the PEM + base64 encoding the API expects, so no openssl step is needed.
+     *
+     * @param string $path Path to apple_pay.cer
+     * @return object{id: string, public_key_hash: string, valid_from: string}
+     */
+    public function uploadApplePayCertificateFile(string $path)
+    {
+        $certificate = @file_get_contents($path);
+        if ($certificate === false || $certificate === '') {
+            throw new \InvalidArgumentException('Unable to read certificate file: ' . $path);
+        }
+
+        if (strpos($certificate, '-----BEGIN CERTIFICATE-----') !== false) {
+            $pem = $certificate;
+        } else {
+            $pem = "-----BEGIN CERTIFICATE-----\n"
+                . chunk_split(base64_encode($certificate), 64, "\n")
+                . "-----END CERTIFICATE-----\n";
+        }
+
+        return $this->uploadApplePayCertificate(base64_encode($pem));
+    }
+
+    /**
      * The API expects token_data as a JSON object. Accept a JSON string too, decoding it to an object
      * (not an array) so empty objects stay `{}` when re-encoded.
      */

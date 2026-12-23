@@ -23,6 +23,12 @@ class Payout
     public const REASON_PROPERTY_RENTAL_PAYMENT = 'property_rental_payment';
     public const REASON_SUPPLIER_PAYMENT = 'supplier_payment';
 
+    // Payout schedule frequencies. `custom` is set up by Mamo and can't be changed through the API.
+    public const SCHEDULE_DAILY = 'daily';
+    public const SCHEDULE_WEEKLY = 'weekly';
+    public const SCHEDULE_MONTHLY = 'monthly';
+    public const SCHEDULE_CUSTOM = 'custom';
+
     private HttpClient $httpClient;
 
     private $endpoint = '/payouts/';
@@ -145,5 +151,47 @@ class Payout
     public function get(string $disbursementId)
     {
         return $this->httpClient->sendRequest($this->endpoint . $disbursementId);
+    }
+
+    /**
+     * Fetch payout schedule
+     * When recipients' balances from split payments (payout_shares) are paid out to their bank accounts.
+     * The default is monthly on day 1; payout runs start at 08:00 UAE time.
+     *
+     * @return object{
+     *     frequency: string,
+     *     day_of_week: string|null,
+     *     day_of_month: int|null,
+     *     next_payout_date: string|null,
+     * }
+     */
+    public function schedule()
+    {
+        return $this->httpClient->sendRequest('/payouts/schedule');
+    }
+
+    /**
+     * Update payout schedule
+     * Replaces the whole schedule; it applies from the next payout run. A `custom` schedule set up by Mamo
+     * can't be changed here (422).
+     *
+     * @param string $frequency One of SCHEDULE_DAILY, SCHEDULE_WEEKLY, SCHEDULE_MONTHLY
+     * @param string|null $day_of_week Required for weekly: sunday ... saturday. Must be null otherwise.
+     * @param int|null $day_of_month Required for monthly: 1 to 31 (in shorter months the payout runs on the
+     *                               last day). Must be null otherwise.
+     * @return object The updated schedule, as returned by schedule()
+     */
+    public function updateSchedule(string $frequency, ?string $day_of_week = null, ?int $day_of_month = null)
+    {
+        $params = ['frequency' => $frequency];
+        // The API rejects a day field the frequency doesn't use, so only send the ones given
+        if ($day_of_week !== null) {
+            $params['day_of_week'] = $day_of_week;
+        }
+        if ($day_of_month !== null) {
+            $params['day_of_month'] = $day_of_month;
+        }
+
+        return $this->httpClient->sendRequest('/payouts/schedule', $params, HttpClient::METHOD_PATCH);
     }
 }

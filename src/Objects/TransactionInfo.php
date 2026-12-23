@@ -89,4 +89,20 @@ class TransactionInfo
 
     /** @var float|null The maximum amount that can still be refunded on this payment. */
     public ?float $max_refund_amount = null;
+
+    /**
+     * The split that applies to this payment: recipient_id, percentage_to_recipient or amount_to_recipient,
+     * recipient_pays_fees and release_date. Returned by Fetch payment info and List payments; not in webhooks.
+     *
+     * @var array<object>|null
+     */
+    public ?array $payout_shares = null;
+
+    /**
+     * The connected seller ({identifier, business_name}) on payments made on seller-led marketplace links,
+     * including in payment.* / dispute.* webhook payloads sent to the marketplace.
+     *
+     * @var object|null
+     */
+    public ?object $seller = null;
 }

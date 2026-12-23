@@ -140,6 +140,8 @@ $params = [
     // split each payment across up to 50 recipients (all items must use the same mode)
     'payout_shares' => [
         ['recipient_id' => 'REP-...', 'percentage_to_recipient' => 10, 'recipient_pays_fees' => false],
+        // optional release_date holds this recipient's share until that day
+        ['recipient_id' => 'REP-...', 'percentage_to_recipient' => 5, 'recipient_pays_fees' => false, 'release_date' => '2027-01-31'],
     ],
     // prefill the customer at checkout
     'email' => 'customer@example.com',
@@ -347,6 +349,34 @@ $response = $client->payout()->createInternational($recipient_id,Payout::REASON_
 ```
 
 Retrying with a key whose first request succeeded returns `409 IDEMPOTENCY_KEY_NOT_UNIQUE` (not the original payout); look the payout up with `$client->payout()->all()` instead.
+
+### Payout schedule & release dates
+
+For split payments (`payout_shares`), recipients' balances are paid out to their bank accounts on your payout schedule (default: monthly on day 1, runs start 08:00 UAE time).
+
+```php
+use MamoPay\Api\Payout;
+
+$client->payout()->schedule();                                    // frequency, day_of_week, day_of_month, next_payout_date
+$client->payout()->updateSchedule(Payout::SCHEDULE_WEEKLY, 'monday');
+$client->payout()->updateSchedule(Payout::SCHEDULE_MONTHLY, null, 15);
+$client->payout()->updateSchedule(Payout::SCHEDULE_DAILY);
+```
+
+A `custom` schedule set up by Mamo can't be changed through the API.
+
+- When will a recipient be paid for each order? Each row has `scheduled_payout_date`, `schedule_source` and `status`; `summary` is the next payout.
+
+```php
+$client->recipient()->scheduledPayouts($recipientId, $page, $perPage);
+```
+
+- Hold one payment's recipient shares until a date (e.g. after delivery), or release them with `null`. The payment's `payout_shares` are returned by `transaction()->get()`.
+
+```php
+$client->transaction()->updateReleaseDate($paymentId, '2027-01-31');
+$client->transaction()->updateReleaseDate($paymentId, null);
+```
 
 ## Webhook <a name="webhook-section"></a>
 
@@ -596,8 +626,8 @@ $response = $client->recipient()->validateIban('AE070331234567890123456');
 
 
 ## Card Section <a name="card-section"></a>
-Create Virtual Corporate Card
-A Virtual Corporate Card (VCC) is a digital payment solution for businesses to simplify corporate expenses like travel and accommodations.
+Create Partner Card (original endpoint, `POST /vcc_cards`)
+Mamo now calls these cards (formerly "Virtual Corporate Cards") Partner cards. `card()->create()` issues the same card as `card()->createPartnerCard()` below, which returns more of the card and is the one Mamo recommends for new integrations; both are listed by `listPartnerCards()`.
 
 Parms : 
 
@@ -694,13 +724,13 @@ $client->card()->expenseReceipts($page, $perPage);
 $client->card()->getExpenseReceipt($identifier);
 ```
 
-- List cards (corporate debit/credit cards; partner and VCC cards are listed by `listPartnerCards()`)
+- List cards (corporate debit/credit cards; Partner cards are listed by `listPartnerCards()`)
 
 ```php
 $client->card()->list($page, $perPage, $search, $cardHolderIds, ['active', 'frozen'], ['virtual']);
 ```
 
-- Reveal virtual corporate card details (encrypted `pan` and `cvv`; never log or store them)
+- Reveal Partner card details, for any Partner card (encrypted `pan` and `cvv`; never log or store them)
 
 ```php
 $client->card()->reveal($cardId, $sessionId);
@@ -750,6 +780,20 @@ $token = $client->wallet()->googlePayToken($googlePayToken);
 $payment = $client->transaction()->chargeGooglePay($paymentLinkId, $token->token);
 ```
 
+- Native Apple Pay in an iOS app: set up the Apple Pay Payment Processing Certificate first
+
+```php
+// 1. Create a signing request (valid 24 hours) and save it as a .csr file
+$csr = $client->wallet()->createApplePayCertificateSigningRequest();
+file_put_contents('mamo.csr', $csr->content);
+
+// 2. In your Apple Developer account: merchant identifier > Apple Pay Payment Processing Certificate >
+//    Create Certificate, upload mamo.csr, download apple_pay.cer
+
+// 3. Upload the certificate (the PEM + base64 conversion is done for you)
+$certificate = $client->wallet()->uploadApplePayCertificateFile('/path/to/apple_pay.cer');
+```
+
 ## Marketplace <a name="marketplace-section"></a>
 
 Seller-led marketplace: create payment links on connected sellers' Mamo accounts and earn a commission. Must be enabled for your account (otherwise `403 FORBIDDEN_ACCESS`).
@@ -764,7 +808,16 @@ $link = $client->marketplace()->createLink($sellerId, 'Order #1001', [
     'amount' => 250,
     'payouts_share' => ['percentage_to_recipient' => 10, 'recipient_pays_fees' => false],
 ]);
+
+// Payments on links you created for sellers (each includes a `seller` block)
+$client->marketplace()->payments(['seller_identifier' => $sellerId, 'status' => 'captured'], $page, $perPage);
+$client->marketplace()->getPayment($paymentId);
+
+// Refund: shared with the seller in the ratio of the original split (you return your commission on the refunded part)
+$client->marketplace()->refundPayment($paymentId, 50);
 ```
+
+Your own registered webhooks also receive `payment.*` and `dispute.*` events for payments on links you created for sellers; the payload carries a `seller` block identifying whose payment it is.
 
 ## Dispute <a name="dispute-section"></a>
 

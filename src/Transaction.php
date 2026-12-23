@@ -101,6 +101,8 @@ class Transaction
 
     /**
      * Fetch Transaction Info
+     * Includes `refunds[]`, `max_refund_amount`, and `payout_shares[]` (the split that applies to the payment,
+     * with each share's `release_date`).
      *
      * @param string $paymentId
      * @return TransactionInfo
@@ -108,6 +110,27 @@ class Transaction
     public function get(string $paymentId)
     {
         return $this->httpClient->sendRequest($this->endpoint . $paymentId);
+    }
+
+    /**
+     * Update payment release date
+     * Holds the recipient shares of one captured payment until $release_date, or releases them with null.
+     * Each share reaches the recipient's balance on the later of the release date and the settlement date,
+     * and is paid out on the next date of the payout schedule (Payout::schedule()) on or after that.
+     * Returns 422 if the payment has no recipient share, wasn't captured, was refunded, or a share already
+     * reached the recipient's balance.
+     *
+     * @param string $paymentId
+     * @param string|null $release_date Earliest day (YYYY-MM-DD, UAE calendar day), or null to release the hold
+     * @return object{id: string, status: string, payout_shares: array<object>}
+     */
+    public function updateReleaseDate(string $paymentId, ?string $release_date)
+    {
+        return $this->httpClient->sendRequest(
+            $this->endpoint . $paymentId . '/payouts_share',
+            ['release_date' => $release_date],
+            HttpClient::METHOD_PATCH
+        );
     }
 
     /**

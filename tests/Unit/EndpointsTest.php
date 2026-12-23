@@ -389,6 +389,139 @@ class EndpointsTest extends TestCase
         $this->assertEmpty(array_diff($normalizedLegacy, WebhookEvent::ALL_CURRENT_EVENT_TYPES));
     }
 
+    // --- v2.4.0: payout schedule, release dates, marketplace payments, Apple Pay certificates ------
+
+    public function testPayoutSchedule()
+    {
+        $this->client->payout()->schedule();
+        $this->assertSame('GET', $this->http->last()['method']);
+        $this->assertSame('/payouts/schedule', $this->http->lastPath());
+
+        $this->client->payout()->updateSchedule(\MamoPay\Api\Payout::SCHEDULE_WEEKLY, 'monday');
+        $this->assertSame('PATCH', $this->http->last()['method']);
+        $this->assertSame('/payouts/schedule', $this->http->lastPath());
+        $this->assertSame(['frequency' => 'weekly', 'day_of_week' => 'monday'], $this->http->lastJson());
+
+        $this->client->payout()->updateSchedule(\MamoPay\Api\Payout::SCHEDULE_MONTHLY, null, 15);
+        $this->assertSame(['frequency' => 'monthly', 'day_of_month' => 15], $this->http->lastJson());
+
+        $this->client->payout()->updateSchedule(\MamoPay\Api\Payout::SCHEDULE_DAILY);
+        $this->assertSame(['frequency' => 'daily'], $this->http->lastJson(), 'unused day fields must not be sent');
+    }
+
+    public function testRecipientScheduledPayouts()
+    {
+        $this->client->recipient()->scheduledPayouts('REP-1', 2, 50);
+        $this->assertSame('GET', $this->http->last()['method']);
+        $this->assertSame('/recipients/REP-1/scheduled_payouts?page=2&per_page=50', $this->http->lastPath());
+
+        $this->client->recipient()->scheduledPayouts('REP-1');
+        $this->assertSame('/recipients/REP-1/scheduled_payouts', $this->http->lastPath());
+    }
+
+    public function testUpdateReleaseDate()
+    {
+        $this->client->transaction()->updateReleaseDate('PAY-1', '2026-12-31');
+        $this->assertSame('PATCH', $this->http->last()['method']);
+        $this->assertSame('/payments/PAY-1/payouts_share', $this->http->lastPath());
+        $this->assertSame(['release_date' => '2026-12-31'], $this->http->lastJson());
+
+        $this->client->transaction()->updateReleaseDate('PAY-1', null);
+        $this->assertSame('{"release_date":null}', $this->http->last()['body'], 'null must be sent to release the hold');
+    }
+
+    public function testMarketplacePayments()
+    {
+        $marketplace = $this->client->marketplace();
+
+        $marketplace->payments(['seller_identifier' => 'MER-1', 'status' => 'captured', 'order_by[field]' => 'created_at', 'order_by[direction]' => 'asc'], 1, 25);
+        $this->assertSame('GET', $this->http->last()['method']);
+        $this->assertSame(
+            '/marketplace/payments?page=1&per_page=25&seller_identifier=MER-1&status=captured&order_by[field]=created_at&order_by[direction]=asc',
+            $this->http->lastPath()
+        );
+
+        $marketplace->payments();
+        $this->assertSame('/marketplace/payments', $this->http->lastPath());
+
+        $marketplace->getPayment('PAY-9');
+        $this->assertSame('/marketplace/payments/PAY-9', $this->http->lastPath());
+
+        $marketplace->refundPayment('PAY-9', 12.5);
+        $this->assertSame('POST', $this->http->last()['method']);
+        $this->assertSame('/marketplace/payments/PAY-9/refunds', $this->http->lastPath());
+        $this->assertSame(['amount' => 12.5], $this->http->lastJson());
+    }
+
+    public function testApplePayCertificateSigningRequestSendsEmptyObject()
+    {
+        $this->client->wallet()->createApplePayCertificateSigningRequest();
+
+        $this->assertSame('POST', $this->http->last()['method']);
+        $this->assertSame('/apple_pay/certificate_signing_requests', $this->http->lastPath());
+        $this->assertSame('{}', $this->http->last()['body']);
+    }
+
+    public function testUploadApplePayCertificate()
+    {
+        $this->client->wallet()->uploadApplePayCertificate('TFMwdExT');
+        $this->assertSame('/apple_pay/certificates', $this->http->lastPath());
+        $this->assertSame(['content' => 'TFMwdExT'], $this->http->lastJson());
+    }
+
+    public function testUploadApplePayCertificateFileConvertsDerToBase64Pem()
+    {
+        $der = random_bytes(200);
+        $path = tempnam(sys_get_temp_dir(), 'mamo-cer-');
+        file_put_contents($path, $der);
+        try {
+            $this->client->wallet()->uploadApplePayCertificateFile($path);
+        } finally {
+            unlink($path);
+        }
+
+        $pem = base64_decode($this->http->lastJson()['content'], true);
+        $this->assertStringStartsWith("-----BEGIN CERTIFICATE-----\n", $pem);
+        $this->assertStringEndsWith("-----END CERTIFICATE-----\n", $pem);
+        foreach (explode("\n", trim($pem)) as $line) {
+            $this->assertLessThanOrEqual(64, strlen($line), 'PEM lines are wrapped at 64 characters');
+        }
+        $body = str_replace(["-----BEGIN CERTIFICATE-----", "-----END CERTIFICATE-----", "\n"], '', $pem);
+        $this->assertSame($der, base64_decode($body, true));
+    }
+
+    public function testUploadApplePayCertificateFileKeepsPem()
+    {
+        $pem = "-----BEGIN CERTIFICATE-----\nTUlJQ2Zha2U=\n-----END CERTIFICATE-----\n";
+        $path = tempnam(sys_get_temp_dir(), 'mamo-pem-');
+        file_put_contents($path, $pem);
+        try {
+            $this->client->wallet()->uploadApplePayCertificateFile($path);
+        } finally {
+            unlink($path);
+        }
+
+        $this->assertSame($pem, base64_decode($this->http->lastJson()['content'], true));
+    }
+
+    public function testUploadApplePayCertificateFileRejectsMissingFile()
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->client->wallet()->uploadApplePayCertificateFile('/nonexistent/apple_pay.cer');
+    }
+
+    public function testTransactionInfoHasPayoutSharesAndSeller()
+    {
+        $info = (new \MamoPay\Api\Objects\TransactionInfo())->set([
+            'payout_shares' => [(object) ['recipient_id' => 'REP-1', 'release_date' => '2026-12-31']],
+            'seller' => (object) ['identifier' => 'MER-1', 'business_name' => 'Acme'],
+        ]);
+
+        $this->assertSame('REP-1', $info->payout_shares[0]->recipient_id);
+        $this->assertSame('MER-1', $info->seller->identifier);
+        $this->assertNull((new \MamoPay\Api\Objects\TransactionInfo())->seller);
+    }
+
     private function header(array $request, string $name): ?string
     {
         foreach ($request['headers'] as $header) {

@@ -110,7 +110,11 @@ class PaymentLink
      */
     public object $payouts_share;
 
-    /** @var array Split of each payment across up to 50 recipients */
+    /**
+     * @var array Split of each payment across up to 50 recipients. Each item: recipient_id,
+     *            percentage_to_recipient or amount_to_recipient, recipient_pays_fees, and an optional
+     *            release_date (YYYY-MM-DD) that holds the recipient's share until that day.
+     */
     public array $payout_shares;
 
     /** @var string|null The phone number of the customer which will pre-populate at checkout. */

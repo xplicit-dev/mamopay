@@ -39,7 +39,8 @@ class Links
      * - payout_shares (array, up to 50 items): split each payment across recipients, e.g.
      *   [['recipient_id' => 'REP-...', 'percentage_to_recipient' => 10, 'recipient_pays_fees' => false]].
      *   All items must use the same mode (percentage_to_recipient or amount_to_recipient).
-     *   The single payouts_share object is the legacy form.
+     *   Add 'release_date' => 'YYYY-MM-DD' to an item to hold that recipient's share until that day; per-payment
+     *   holds are set with Transaction::updateReleaseDate(). The single payouts_share object is the legacy form.
      * - first_name, last_name, email, phone_number: prefill the customer details at checkout.
      * - subscription_id: attach a subscription created with Subscription::create().
      * - hold_and_charge_later, save_card, payment_methods (['card', 'wallet']), rules, custom_data,
